@@ -35,7 +35,8 @@ func (suite *DbTestSuite) SetupTest() {
 
 func (suite *DbTestSuite) TestBuildURLFromURI() {
 	_ = os.Setenv(constants.DB_URI, "mongo://user:pass@host:12345/db?opts=these")
-	dbUrl, dbName := buildDbURL()
+	dbUrl, dbName, err := buildDbURL()
+	suite.Require().NoError(err)
 	assert.Equal(suite.T(), "mongo", dbUrl.Scheme)
 	assert.Equal(suite.T(), "user", dbUrl.User.Username())
 	// assert.Equal(t, dbUrl.User.Password(), "pass")
@@ -53,7 +54,8 @@ func (suite *DbTestSuite) TestBuildURLFromParts() {
 	_ = os.Setenv(constants.DB_PORT, "12345")
 	_ = os.Setenv(constants.DB_OPTS, "opts=these")
 
-	dbUrl, dbName := buildDbURL()
+	dbUrl, dbName, err := buildDbURL()
+	suite.Require().NoError(err)
 	assert.Equal(suite.T(), "mongo", dbUrl.Scheme)
 	assert.Equal(suite.T(), "user", dbUrl.User.Username())
 	// assert.Equal(t, dbUrl.User.Password(), "pass")
@@ -63,15 +65,44 @@ func (suite *DbTestSuite) TestBuildURLFromParts() {
 }
 
 func (suite *DbTestSuite) TestInvalidURL() {
-	_ = os.Setenv(constants.DB_URI, "bogus!this is some b4d URI^#$%")
+	for _, tc := range []struct{ name, uri string }{
+		{"empty", ""},
+		{"malformed", "mongodb://user:secret@localhost/%zz"},
+		{"missing scheme", "//localhost/db"},
+		{"missing host", "mongodb:///db"},
+		{"missing path", "mongodb://localhost"},
+		{"empty database", "mongodb://localhost/"},
+		{"multiple segments", "mongodb://localhost/db/extra"},
+	} {
+		suite.Run(tc.name, func() {
+			suite.T().Setenv(constants.DB_URI, tc.uri)
+			_, _, err := buildDbURL()
+			suite.Require().Error(err)
+			suite.NotContains(err.Error(), "secret")
+			suite.Error(SetupDatabase())
+		})
+	}
+}
 
-	assert.Panics(suite.T(), func() { buildDbURL() }, "Should have panicked")
+func (suite *DbTestSuite) TestMissingDatabaseConfig() {
+	suite.Error(SetupDatabase())
+}
+
+func (suite *DbTestSuite) TestInvalidClientOptions() {
+	suite.T().Setenv(constants.DB_URI, "mongodb://localhost/db?maxPoolSize=invalid")
+	suite.Error(SetupDatabase())
+}
+
+func (suite *DbTestSuite) setupDatabase() {
+	suite.T().Helper()
+	suite.T().Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
+	logging.Init()
+	suite.Require().NoError(SetupDatabase())
+	suite.T().Cleanup(TeardownDatabase)
 }
 
 func (suite *DbTestSuite) TestInsert() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	doc := DBObject{
 		Key:   "inserted-key",
@@ -84,9 +115,7 @@ func (suite *DbTestSuite) TestInsert() {
 }
 
 func (suite *DbTestSuite) TestUpdate() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	doc := DBObject{
 		Key:   "update-key",
@@ -121,9 +150,7 @@ func (suite *DbTestSuite) TestUpdate() {
 }
 
 func (suite *DbTestSuite) TestDelete() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	doc := DBObject{
 		Key:   "deleted-key",
@@ -140,9 +167,7 @@ func (suite *DbTestSuite) TestDelete() {
 }
 
 func (suite *DbTestSuite) TestGet() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	doc := DBObject{
 		Key:   "gotten-key",
@@ -161,9 +186,7 @@ func (suite *DbTestSuite) TestGet() {
 }
 
 func (suite *DbTestSuite) TestQueryAll() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -195,9 +218,7 @@ func (suite *DbTestSuite) TestQueryAll() {
 }
 
 func (suite *DbTestSuite) TestQueryNone() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -229,9 +250,7 @@ func (suite *DbTestSuite) TestQueryNone() {
 }
 
 func (suite *DbTestSuite) TestQueryLimit0() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -254,9 +273,7 @@ func (suite *DbTestSuite) TestQueryLimit0() {
 }
 
 func (suite *DbTestSuite) TestQuerySorted() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -288,9 +305,7 @@ func (suite *DbTestSuite) TestQuerySorted() {
 }
 
 func (suite *DbTestSuite) TestQueryFiltered() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -322,9 +337,7 @@ func (suite *DbTestSuite) TestQueryFiltered() {
 }
 
 func (suite *DbTestSuite) TestQueryProjected() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
@@ -353,9 +366,7 @@ func (suite *DbTestSuite) TestQueryProjected() {
 }
 
 func (suite *DbTestSuite) TestQueryInvalidStart() {
-	_ = os.Setenv(constants.DB_URI, os.Getenv("TEST_DB_URI"))
-	logging.Init()
-	SetupDatabase()
+	suite.setupDatabase()
 
 	// insert docs
 	for i := 0; i < 10; i++ {
