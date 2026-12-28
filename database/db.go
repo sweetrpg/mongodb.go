@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/sweetrpg/common.go/logging"
 	"github.com/sweetrpg/mongodb.go/constants"
@@ -17,15 +18,23 @@ import (
 var Db *mongo.Database
 var client *mongo.Client
 
-func buildDbURL() (*url.URL, string) {
+func buildDbURL() (*url.URL, string, error) {
 	dbUri, found := os.LookupEnv(constants.DB_URI)
 	if found {
 		dbUrl, err := url.Parse(dbUri)
 		if err != nil {
-			panic(err)
+			// The parse error includes the original URI, which may contain credentials.
+			return nil, "", fmt.Errorf("invalid DB_URI")
+		}
+		if dbUrl.Scheme == "" || dbUrl.Hostname() == "" {
+			return nil, "", fmt.Errorf("DB_URI must include a scheme and host")
+		}
+		dbName := strings.TrimPrefix(dbUrl.Path, "/")
+		if dbName == "" || strings.Contains(dbName, "/") {
+			return nil, "", fmt.Errorf("DB_URI must include a single database name")
 		}
 
-		return dbUrl, dbUrl.Path[1:]
+		return dbUrl, dbName, nil
 	}
 
 	dbScheme := os.Getenv(constants.DB_SCHEME)
@@ -35,6 +44,9 @@ func buildDbURL() (*url.URL, string) {
 	dbPort, portFound := os.LookupEnv(constants.DB_PORT)
 	dbOpts := os.Getenv(constants.DB_OPTS)
 	dbName := os.Getenv(constants.DB_NAME)
+	if dbScheme == "" || dbHost == "" || dbName == "" {
+		return nil, "", fmt.Errorf("set DB_URI or provide DB_SCHEME, DB_HOST and DB_NAME")
+	}
 
 	var host string
 	if portFound {
@@ -52,20 +64,25 @@ func buildDbURL() (*url.URL, string) {
 		ForceQuery: true,
 	}
 
-	return dbUrl, dbName
+	return dbUrl, dbName, nil
 }
 
-// SetupDatabase initializes the database connection and sets up the database instance.
-func SetupDatabase() {
-	dbUrl, dbName := buildDbURL()
-	logging.Logger.Info("Connecting to database", "url", dbUrl.Redacted())
-	client, err := mongo.Connect(context.TODO(), options.Client().ApplyURI(dbUrl.String()))
+// SetupDatabase initializes the database instance. It returns an error if the
+// configuration is invalid or the MongoDB client cannot be initialized.
+func SetupDatabase() error {
+	dbUrl, dbName, err := buildDbURL()
 	if err != nil {
-		panic(err)
+		return err
+	}
+	conn, err := mongo.Connect(context.TODO(), options.Client().ApplyURI(dbUrl.String()))
+	if err != nil {
+		return fmt.Errorf("initialize MongoDB client: %w", err)
 	}
 
 	logging.Logger.Info("Setting up database", "dbName", dbName)
+	client = conn
 	Db = client.Database(dbName)
+	return nil
 }
 
 // TeardownDatabase closes the connection to the database.
